@@ -44,8 +44,8 @@ const customers = [
 ]
 const slug = (s) => s.toLowerCase().replace(/[^a-z]+/g, '').slice(0, 12)
 
-async function main() {
-  for (const t of ['deliveryConfirmation', 'activityLog', 'notification', 'salesHistory', 'stockMovement', 'orderItem', 'order', 'procurement', 'deliveryTrip', 'driver', 'user', 'product', 'customer', 'supplier']) await db[t].deleteMany()
+async function seedData(client, passwords) {
+  const db = client
   const sup = []
   for (const s of suppliers) sup.push(await db.supplier.create({ data: { name: s[0], type: s[1], contact: s[2], phone: s[3], email: s[4], location: s[5] } }))
   // local products rotate among local suppliers; index 0..3 map to supplier index
@@ -56,9 +56,9 @@ async function main() {
 
   const hash = (p) => bcrypt.hashSync(p, 10)
   // Only one supplier account exists, and it is created here (never through the website).
-  await db.user.create({ data: { email: 'supplier@palayflow.test', name: 'PalayFlow Supplier Admin', role: 'supplier', passwordHash: hash('Supplier@123') } })
+  await db.user.create({ data: { email: 'supplier@palayflow.test', name: 'PalayFlow Supplier Admin', role: 'supplier', passwordHash: hash(passwords.supplier) } })
   const accounts = [[0, 'aling.nena@palayflow.test'], [1, 'mercedes@palayflow.test'], [2, 'bacolod.grains@palayflow.test']]
-  for (const [i, email] of accounts) await db.user.create({ data: { email, name: cus[i].contact, role: 'customer', customerId: cus[i].id, passwordHash: hash('Customer@123') } })
+  for (const [i, email] of accounts) await db.user.create({ data: { email, name: cus[i].contact, role: 'customer', customerId: cus[i].id, passwordHash: hash(passwords.customer) } })
 
   // 12 weeks of sales history (seasonal: lean season Jul-Sep lifts demand, plus trend)
   const weekMs = 7 * day
@@ -83,8 +83,8 @@ async function main() {
   ]
   const tr = []
   for (const t of trips) tr.push(await db.deliveryTrip.create({ data: { tripNo: t[0], driver: t[1], vehicle: t[2], plate: t[3], route: t[4], stops: t[5], progress: t[6], departure: t[7], eta: t[8], status: t[9] } }))
-  const driver1User = await db.user.create({ data: { email: 'driver1@palayflow.test', name: 'Ramil Cabrera', role: 'driver', passwordHash: hash('Driver@123') } })
-  const driver2User = await db.user.create({ data: { email: 'driver2@palayflow.test', name: 'Eddie Manalo', role: 'driver', passwordHash: hash('Driver@123') } })
+  const driver1User = await db.user.create({ data: { email: 'driver1@palayflow.test', name: 'Ramil Cabrera', role: 'driver', passwordHash: hash(passwords.driver) } })
+  const driver2User = await db.user.create({ data: { email: 'driver2@palayflow.test', name: 'Eddie Manalo', role: 'driver', passwordHash: hash(passwords.driver) } })
   const driver1 = await db.driver.create({ data: { userId: driver1User.id, fullName: 'Ramil Cabrera', mobile: '0917 555 2201', vehiclePlate: 'CAX 7710' } })
   const driver2 = await db.driver.create({ data: { userId: driver2User.id, fullName: 'Eddie Manalo', mobile: '0917 555 2202', vehiclePlate: 'ABC 1290' } })
   await db.deliveryTrip.update({ where: { id: tr[1].id }, data: { driverId: driver1.id } })
@@ -140,6 +140,43 @@ async function main() {
   for (const c of cus.slice(0, 3)) {
     await db.notification.create({ data: { audience: 'customer', customerId: c.id, type: 'promo', title: 'Welcome to PalayFlow', body: 'Order rice by the sack and track your delivery in real time.' } })
   }
-  console.log('Seeded.')
+  console.log('Seeded preview demo data.')
 }
-main().then(() => db.$disconnect()).catch((e) => { console.error(e); process.exit(1) })
+
+async function main() {
+  if (process.env.PALAYFLOW_SEED_PREVIEW_DATA !== 'true') return
+
+  const production = process.env.NODE_ENV === 'production'
+  const passwords = production ? {
+    supplier: process.env.PALAYFLOW_SEED_SUPPLIER_PASSWORD,
+    customer: process.env.PALAYFLOW_SEED_CUSTOMER_PASSWORD,
+    driver: process.env.PALAYFLOW_SEED_DRIVER_PASSWORD,
+  } : {
+    supplier: process.env.PALAYFLOW_SEED_SUPPLIER_PASSWORD || 'Supplier@123',
+    customer: process.env.PALAYFLOW_SEED_CUSTOMER_PASSWORD || 'Customer@123',
+    driver: process.env.PALAYFLOW_SEED_DRIVER_PASSWORD || 'Driver@123',
+  }
+  for (const [name, value] of Object.entries(passwords)) {
+    if (!value || value.length < 8) throw new Error(`Preview data import requires a valid ${name} seed password (minimum 8 characters).`)
+  }
+
+  await db.$transaction(async (tx) => {
+    const marker = await tx.seedMarker.findUnique({ where: { key: 'preview-demo-v1' } })
+    if (marker) return
+
+    const counts = await Promise.all([
+      tx.user.count(), tx.product.count(), tx.supplier.count(), tx.customer.count(), tx.order.count(),
+      tx.procurement.count(), tx.deliveryTrip.count(), tx.driver.count(), tx.stockMovement.count(),
+      tx.salesHistory.count(), tx.notification.count(), tx.deliveryConfirmation.count(), tx.activityLog.count(),
+    ])
+    if (counts.some(count => count > 0)) {
+      console.info('Preview data import skipped: production database already contains records.')
+      return
+    }
+
+    await seedData(tx, passwords)
+    await tx.seedMarker.create({ data: { key: 'preview-demo-v1' } })
+  }, { isolationLevel: 'Serializable', timeout: 120000 })
+}
+
+main().then(() => db.$disconnect()).catch(() => { console.error('Preview data import failed; its transaction was rolled back.'); process.exit(1) })

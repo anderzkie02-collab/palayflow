@@ -30,7 +30,7 @@ Seed accounts (testing only; passwords are bcrypt-hashed in the database):
    - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}`
    - `JWT_SECRET` = a long random string
 3. Build command `npm run build`, start command `npm start` (runs `prisma migrate deploy`, then the server). Railway provides `PORT`.
-4. Seed once: `railway run npm run seed` (creates the supplier admin account and sample data; it resets existing data, so run it only on a fresh database).
+4. The first start seeds the sample data automatically when the database has no users (supplier admin, three customers, products, orders). Later starts skip it. To reset manually: `railway run npm run seed`.
 
 ## Business rules enforced by the API
 - Creating an order decrements stock (atomically, rejects insufficient stock) and logs an OUT movement.

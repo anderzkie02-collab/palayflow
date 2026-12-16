@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "concurrently -k \"PORT=3001 node --watch server/index.js\" \"vite\"",
     "build": "prisma generate && vite build",
-    "start": "prisma migrate deploy && node server/index.js",
+    "start": "prisma migrate deploy && node prisma/seed.js && node server/index.js",
     "seed": "node prisma/seed.js",
     "db:push": "prisma db push"
   },

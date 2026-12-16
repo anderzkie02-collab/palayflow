@@ -198,3 +198,9 @@ model ActivityLog {
   createdAt DateTime @default(now()) @map("created_at")
   @@map("activity_logs")
 }
+model SeedMarker {
+  id Int @id @default(autoincrement())
+  key String @unique
+  appliedAt DateTime @default(now()) @map("applied_at")
+  @@map("seed_markers")
+}

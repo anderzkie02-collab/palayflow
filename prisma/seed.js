@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 const db = new PrismaClient()
+const safeSeedError = (message) => Object.assign(new Error(message), { safeToLog: true })
 let seedN = 42
 const rnd = () => ((seedN = (seedN * 1664525 + 1013904223) % 4294967296) / 4294967296)
 const day = 86400000
@@ -156,8 +157,10 @@ async function main() {
     customer: process.env.PALAYFLOW_SEED_CUSTOMER_PASSWORD || 'Customer@123',
     driver: process.env.PALAYFLOW_SEED_DRIVER_PASSWORD || 'Driver@123',
   }
-  for (const [name, value] of Object.entries(passwords)) {
-    if (!value || value.length < 8) throw new Error(`Preview data import requires a valid ${name} seed password (minimum 8 characters).`)
+  const passwordVariable = {
+    supplier: 'PALAYFLOW_SEED_SUPPLIER_PASSWORD',
+    customer: 'PALAYFLOW_SEED_CUSTOMER_PASSWORD',
+    driver: 'PALAYFLOW_SEED_DRIVER_PASSWORD',
   }
 
   await db.$transaction(async (tx) => {
@@ -174,9 +177,19 @@ async function main() {
       return
     }
 
+    const invalidPasswordVariables = Object.entries(passwords)
+      .filter(([name, value]) => !value || value.length < 8)
+      .map(([name]) => passwordVariable[name])
+    if (invalidPasswordVariables.length) {
+      throw safeSeedError(`Set valid preview data seed password variables before import: ${invalidPasswordVariables.join(', ')}`)
+    }
+
     await seedData(tx, passwords)
     await tx.seedMarker.create({ data: { key: 'preview-demo-v1' } })
   }, { isolationLevel: 'Serializable', timeout: 120000 })
 }
 
-main().then(() => db.$disconnect()).catch(() => { console.error('Preview data import failed; its transaction was rolled back.'); process.exit(1) })
+main().then(() => db.$disconnect()).catch((error) => {
+  console.error(error?.safeToLog ? error.message : 'Preview data import failed; its transaction was rolled back.')
+  process.exit(1)
+})

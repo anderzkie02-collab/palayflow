@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { LayoutDashboard, ClipboardList, PlusCircle, Boxes, Truck, TrendingUp, Route as RouteIcon, FileBarChart, Users, ShoppingBasket, ShoppingCart, PackageSearch, Receipt, UserCog, Menu, Bell, Moon, Sun, Search, LogOut, Wheat, X, CheckCheck, CalendarDays } from 'lucide-react'
+import { LayoutDashboard, ClipboardList, PlusCircle, Boxes, Truck, TrendingUp, Route as RouteIcon, FileBarChart, Users, ShoppingBasket, ShoppingCart, PackageSearch, Receipt, UserCog, Camera, Menu, Bell, Moon, Sun, Search, LogOut, Wheat, X, CheckCheck, CalendarDays } from 'lucide-react'
 import { useApp } from './store'
 import { fdt, ymd, pname } from './lib'
 import { Skeleton } from './ui'
@@ -15,11 +15,13 @@ import Deliveries from './pages/Deliveries'
 import Reports from './pages/Reports'
 import Directory from './pages/Directory'
 import { CDashboard, Catalog, PlaceOrder, MyOrders, Invoices, Account } from './pages/Customer'
+import DriverPanel from './pages/Driver'
+import { Drivers, DeliveryProofs } from './pages/DriverManagement'
 
 const supNav = [
   ['dashboard', 'Overview', LayoutDashboard], ['orders', 'Orders & Sales', ClipboardList], ['new-order', 'New Order', PlusCircle],
   ['inventory', 'Inventory', Boxes], ['procurement', 'Procurement', Truck], ['forecast', 'Demand Forecast', TrendingUp],
-  ['deliveries', 'Deliveries & Trips', RouteIcon], ['reports', 'Reports', FileBarChart], ['directory', 'Customers & Suppliers', Users],
+  ['deliveries', 'Deliveries & Trips', RouteIcon], ['drivers', 'Drivers', UserCog], ['proofs', 'Delivery Proofs', Camera], ['reports', 'Reports', FileBarChart], ['directory', 'Customers & Suppliers', Users],
 ]
 const cusNav = [
   ['dashboard', 'My Dashboard', LayoutDashboard], ['catalog', 'Product Catalog', PackageSearch], ['order', 'Place Order', ShoppingCart],
@@ -160,10 +162,11 @@ export function SupplierPanel() {
   return <Layout variant="supplier" items={supNav}><Routes>
     <Route path="dashboard" element={<Dashboard />} /><Route path="orders" element={<Orders />} /><Route path="new-order" element={<NewOrder />} />
     <Route path="inventory" element={<Inventory />} /><Route path="procurement" element={<Procurement />} /><Route path="forecast" element={<Forecast />} />
-    <Route path="deliveries" element={<Deliveries />} /><Route path="reports" element={<Reports />} /><Route path="directory" element={<Directory />} />
+    <Route path="deliveries" element={<Deliveries />} /><Route path="drivers" element={<Drivers />} /><Route path="proofs" element={<DeliveryProofs />} /><Route path="reports" element={<Reports />} /><Route path="directory" element={<Directory />} />
     <Route path="*" element={<Navigate to="/supplier/dashboard" replace />} />
   </Routes></Layout>
 }
+export function DriverPanelRoute() { return <DriverPanel /> }
 export function CustomerPanel() {
   return <Layout variant="customer" items={cusNav}><Routes>
     <Route path="dashboard" element={<CDashboard />} /><Route path="catalog" element={<Catalog />} /><Route path="order" element={<PlaceOrder />} />

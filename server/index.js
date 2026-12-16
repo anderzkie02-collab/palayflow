@@ -5,6 +5,7 @@ import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import path from 'path'
 import fs from 'fs'
+import crypto from 'crypto'
 import { fileURLToPath } from 'url'
 import { PrismaClient } from '@prisma/client'
 
@@ -12,7 +13,7 @@ const db = new PrismaClient()
 const app = express()
 const SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? (() => { throw new Error('JWT_SECRET is required') })() : 'dev-secret')
 app.use(cors())
-app.use(express.json())
+app.use(express.json({ limit: '7mb' }))
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)
 const auth = (roles) => async (req, res, next) => {
@@ -20,6 +21,11 @@ const auth = (roles) => async (req, res, next) => {
   let u
   try { u = jwt.verify(h.replace('Bearer ', ''), SECRET) } catch { return res.status(401).json({ error: 'Please sign in' }) }
   if (roles && !roles.includes(u.role)) return res.status(403).json({ error: 'Access denied for your account type' })
+  if (u.role === 'driver') {
+    const d = await db.driver.findFirst({ where: { userId: u.id, status: 'active' } })
+    if (!d) return res.status(403).json({ error: 'Driver account is inactive' })
+    u.driverId = d.id
+  }
   if (u.role === 'customer') {
     const c = await db.customer.findUnique({ where: { id: u.customerId || 0 } }).catch(() => null)
     if (!c) return res.status(401).json({ error: 'Please sign in' })
@@ -32,14 +38,15 @@ const bad = (res, msg, code = 400) => res.status(code).json({ error: msg })
 
 // ---------- auth ----------
 app.get('/api/health', (_, res) => res.json({ ok: true }))
-const userOut = (u) => ({ id: u.id, email: u.email, role: u.role, customerId: u.customerId, name: u.customer ? u.customer.contact : 'Supplier Admin', customer: u.customer || null })
+const userOut = (u) => ({ id: u.id, email: u.email, role: u.role, customerId: u.customerId, name: u.driverProfile?.fullName || (u.customer ? u.customer.contact : 'Supplier Admin'), customer: u.customer || null })
 const sign = (u) => jwt.sign({ id: u.id, role: u.role, customerId: u.customerId }, SECRET, { expiresIn: '8h' })
 const SUSPENDED = 'Your account is suspended. Please contact the supplier.'
 app.post('/api/auth/login', wrap(async (req, res) => {
   const { email, password } = req.body || {}
   if (!email || !password) return bad(res, 'Email and password are required')
-  const u = await db.user.findUnique({ where: { email: String(email).toLowerCase().trim() }, include: { customer: true } })
+  const u = await db.user.findUnique({ where: { email: String(email).toLowerCase().trim() }, include: { customer: true, driverProfile: true } })
   if (!u || !bcrypt.compareSync(String(password), u.passwordHash)) return bad(res, 'Invalid email or password', 401)
+  if (u.role === 'driver' && u.driverProfile?.status !== 'active') return bad(res, 'Driver account is inactive. Contact your supplier.', 403)
   if (u.role === 'customer' && u.customer?.status === 'suspended') return bad(res, SUSPENDED, 403)
   res.json({ token: sign(u), user: userOut(u) })
 }))
@@ -76,8 +83,9 @@ app.post('/api/auth/register', wrap(async (req, res) => {
   res.status(201).json({ token: sign(user), user: userOut(user) })
 }))
 app.get('/api/auth/me', wrap(async (req, res, next) => auth()(req, res, async () => {
-  const u = await db.user.findUnique({ where: { id: req.user.id }, include: { customer: true } })
+  const u = await db.user.findUnique({ where: { id: req.user.id }, include: { customer: true, driverProfile: true } })
   if (!u) return bad(res, 'Please sign in', 401)
+  if (u.role === 'driver' && u.driverProfile?.status !== 'active') return bad(res, 'Driver account is inactive', 403)
   if (u.role === 'customer' && u.customer?.status === 'suspended') return bad(res, SUSPENDED, 403)
   res.json(userOut(u))
 })))
@@ -85,10 +93,122 @@ app.get('/api/auth/me', wrap(async (req, res, next) => auth()(req, res, async ()
 // Role-scoped routers. The role check happens on the server for every route.
 const S = express.Router(); S.use(auth(['supplier']))
 const C = express.Router(); C.use(auth(['customer']))
+const D = express.Router(); D.use(auth(['driver']))
 app.use('/api/supplier', S)
 app.use('/api/customer', C)
+app.use('/api/driver', D)
 const both = (method, path, h) => { S[method](path, h); C[method](path, h) }
-const stripOrderCost = (o) => ({ ...o, items: o.items?.map((i) => ({ ...i, product: i.product && stripCost(i.product) })) })
+D.get('/notifications', wrap(async (req, res) => res.json(await db.notification.findMany({ where: { audience: 'driver', customerId: req.user.id }, orderBy: { createdAt: 'desc' }, take: 50 }))))
+const stripOrderCost = (o) => ({ ...o, confirmation: o.confirmation ? { ...o.confirmation, driver: o.confirmation.driver ? { fullName: o.confirmation.driver.fullName } : null } : null, items: o.items?.map((i) => ({ ...i, product: i.product && stripCost(i.product) })) })
+
+// ---------- drivers and delivery proofs ----------
+S.get('/drivers', wrap(async (_, res) => res.json(await db.driver.findMany({ orderBy: { id: 'asc' }, include: { user: { select: { email: true } }, trips: { select: { id: true, tripNo: true, status: true } } } }))))
+S.post('/drivers', wrap(async (req, res) => {
+  const { fullName, mobile, vehiclePlate, email, password } = req.body || {}
+  const e = String(email || '').trim().toLowerCase()
+  if (!String(fullName || '').trim() || !String(mobile || '').trim() || !String(vehiclePlate || '').trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || String(password || '').length < 8) return bad(res, 'Name, mobile, plate, valid email and temporary password (8+ characters) are required')
+  if (await db.user.findUnique({ where: { email: e } })) return bad(res, 'Email already exists', 409)
+  const d = await db.$transaction(async (tx) => {
+    const u = await tx.user.create({ data: { email: e, name: String(fullName).trim(), role: 'driver', passwordHash: bcrypt.hashSync(String(password), 10) } })
+    return tx.driver.create({ data: { userId: u.id, fullName: String(fullName).trim(), mobile: String(mobile).trim(), vehiclePlate: String(vehiclePlate).trim() }, include: { user: { select: { email: true } } } })
+  })
+  res.status(201).json(d)
+}))
+S.patch('/drivers/:id', wrap(async (req, res) => {
+  const id = Number(req.params.id), { fullName, mobile, vehiclePlate, email, status, password } = req.body || {}
+  if (status && !['active', 'inactive'].includes(status)) return bad(res, 'Status must be active or inactive')
+  if (password !== undefined && String(password).length < 8) return bad(res, 'Password must be at least 8 characters')
+  const d = await db.driver.findUnique({ where: { id }, include: { user: true } }); if (!d) return bad(res, 'Driver not found', 404)
+  if (email !== undefined) { const e=String(email).trim().toLowerCase(); if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))return bad(res,'Enter a valid email'); if(await db.user.findFirst({where:{email:e,id:{not:d.userId}}}))return bad(res,'Email already exists',409) }
+  const out = await db.$transaction(async (tx) => {
+    const updated = await tx.driver.update({ where: { id }, data: { ...(fullName ? { fullName: String(fullName).trim() } : {}), ...(mobile ? { mobile: String(mobile).trim() } : {}), ...(vehiclePlate ? { vehiclePlate: String(vehiclePlate).trim() } : {}), ...(status ? { status } : {}) } })
+    if (password !== undefined) await tx.user.update({ where: { id: d.userId }, data: { passwordHash: bcrypt.hashSync(String(password), 10) } })
+    if (email !== undefined) await tx.user.update({ where: { id: d.userId }, data: { email: String(email).trim().toLowerCase() } })
+    return updated
+  })
+  res.json(out)
+}))
+S.patch('/trips/:id/driver', wrap(async (req, res) => {
+  const tripId = Number(req.params.id), driverId = Number(req.body.driverId) || null
+  const d = driverId ? await db.driver.findFirst({ where: { id: driverId, status: 'active' } }) : null
+  if (driverId && !d) return bad(res, 'Select an active driver')
+  const t = await db.deliveryTrip.update({ where: { id: tripId }, data: { driverId, ...(d ? { driver: d.fullName, plate: d.vehiclePlate } : {}) } })
+  res.json(t)
+}))
+S.get('/delivery-proofs', wrap(async (req, res) => {
+  const { from, to, driverId, customerId, paymentMethod, q } = req.query
+  const list = await db.deliveryConfirmation.findMany({ where: { ...(driverId ? { driverId: Number(driverId) } : {}), ...(customerId ? { order: { customerId: Number(customerId) } } : {}), ...(from || to ? { confirmedAt: { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lte: new Date(to + 'T23:59:59.999Z') } : {}) } } : {}), ...(paymentMethod === 'COD' ? { paymentCollected: true } : paymentMethod === 'non-COD' ? { paymentCollected: false } : {}) }, include: { driver: true, order: { include: { customer: true } } }, orderBy: { confirmedAt: 'desc' } })
+  res.json(q ? list.filter(x => x.order.orderNo.toLowerCase().includes(String(q).toLowerCase()) || x.order.customer.name.toLowerCase().includes(String(q).toLowerCase())) : list)
+}))
+S.patch('/delivery-proofs/:id', wrap(async (req, res) => {
+  const id = Number(req.params.id), before = await db.deliveryConfirmation.findUnique({ where: { id }, include: { order: true } })
+  if (!before) return bad(res, 'Delivery proof not found', 404)
+  const { receivedBy, notes, amountCollected } = req.body || {}
+  const data = { ...(receivedBy !== undefined ? { receivedBy: String(receivedBy).trim() } : {}), ...(notes !== undefined ? { notes: String(notes).trim() || null } : {}) }
+  if (before.paymentCollected && amountCollected !== undefined) { const amount=Number(amountCollected); if(!Number.isFinite(amount)||amount<0)return bad(res,'Enter a valid collected amount'); data.amountCollected=amount }
+  const result=await db.$transaction(async tx=>{
+    const after=await tx.deliveryConfirmation.update({where:{id},data})
+    if(before.paymentCollected && amountCollected!==undefined) await tx.order.update({where:{id:before.orderId},data:{paymentStatus:Math.abs(Number(amountCollected)-before.order.total)<=.001?'Paid':'Unpaid'}})
+    await tx.activityLog.create({data:{actorUserId:req.user.id,action:'delivery.corrected',entityType:'delivery_confirmation',entityId:id,changes:{before:{receivedBy:before.receivedBy,notes:before.notes,amountCollected:before.amountCollected},after:{receivedBy:after.receivedBy,notes:after.notes,amountCollected:after.amountCollected}}}})
+    return after
+  })
+  res.json(result)
+}))
+S.get('/cod-collections', wrap(async (req, res) => {
+  const rows = await db.deliveryConfirmation.findMany({ where: { paymentCollected: true }, include: { driver: true, order: { include: { customer: true } } }, orderBy: { confirmedAt: 'desc' } })
+  const filtered = rows.filter(x => (!req.query.driverId || x.driverId === Number(req.query.driverId)) && (!req.query.from || x.confirmedAt >= new Date(req.query.from)) && (!req.query.to || x.confirmedAt <= new Date(req.query.to + 'T23:59:59.999Z')))
+  res.json(filtered.map(x => ({ orderNo: x.order.orderNo, store: x.order.customer.name, driver: x.driver.fullName, date: x.confirmedAt, collected: x.amountCollected, total: x.order.total, difference: Number((x.amountCollected - x.order.total).toFixed(2)) })))
+}))
+D.get('/deliveries', wrap(async (req, res) => {
+  const d = await db.driver.findFirst({ where: { userId: req.user.id, status: 'active' } }); if (!d) return bad(res, 'Driver inactive', 403)
+  const trips = await db.deliveryTrip.findMany({ where: { driverId: d.id }, include: { orders: { where: { status: { in: ['Out for Delivery', 'Delivered'] } }, include: { customer: true, items: { include: { product: { select: { brand: true, variety: true, sackKg: true } } }, }, confirmation: true } } }, orderBy: { departure: 'desc' } })
+  res.json(trips.map(t => ({ id: t.id, tripNo: t.tripNo, status: t.status, route: t.route, orders: t.orders.map(o => ({ id: o.id, orderNo: o.orderNo, status: o.status, paymentMethod: o.paymentMethod, total: o.paymentMethod === 'Cash on Delivery' ? o.total : null, deliveryDate: o.deliveryDate, customer: { name: o.customer.name, phone: o.customer.phone, address: o.customer.address }, items: o.items.map(i => ({ qty: i.qty, product: i.product })), confirmation: o.confirmation })) })))
+}))
+D.post('/deliveries/:orderId/confirm', wrap(async (req, res) => {
+  const orderId = Number(req.params.orderId), d = await db.driver.findFirst({ where: { userId: req.user.id, status: 'active' } })
+  if (!d) return bad(res, 'Driver account is inactive', 403)
+  const { proof, receivedBy, paymentReceived, amountCollected, notes } = req.body || {}
+  if (!String(receivedBy || '').trim()) return bad(res, 'Enter who received the delivery')
+  const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(proof || ''))
+  if (!m) return bad(res, 'Upload a JPG, PNG or WEBP proof photo')
+  const bytes = Buffer.from(m[2], 'base64'); if (!bytes.length || bytes.length > 5 * 1024 * 1024) return bad(res, 'Photo must be no larger than 5 MB')
+  const sigOk = (m[1] === 'jpeg' && bytes[0] === 0xff && bytes[1] === 0xd8) || (m[1] === 'png' && bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) || (m[1] === 'webp' && bytes.toString('ascii',0,4) === 'RIFF' && bytes.toString('ascii',8,12) === 'WEBP')
+  if (!sigOk) return bad(res, 'Photo contents do not match the selected image type')
+  const o = await db.order.findUnique({ where: { id: orderId }, include: { customer: true, trip: true } })
+  if (!o || !o.trip || o.trip.driverId !== d.id) return bad(res, 'This order is not assigned to you', 403)
+  if (o.status !== 'Out for Delivery') return bad(res, 'Only orders Out for Delivery can be confirmed', 409)
+  const cod = o.paymentMethod === 'Cash on Delivery', amount = Number(amountCollected)
+  if (cod && (paymentReceived !== true || !Number.isFinite(amount) || Math.abs(amount - o.total) > 0.001)) return bad(res, 'Confirm full COD payment and enter the exact order total')
+  const ext = { jpeg: 'jpg', png: 'png', webp: 'webp' }[m[1]], file = crypto.randomBytes(32).toString('hex') + '.' + ext
+  const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'private-proofs')
+  fs.mkdirSync(dir, { recursive: true }); const dest = path.join(dir, file), tmp = dest + '.tmp'
+  fs.writeFileSync(tmp, bytes, { flag: 'wx' }); fs.renameSync(tmp, dest)
+  try {
+    const result = await db.$transaction(async tx => {
+      const fresh = await tx.order.findUnique({ where: { id: orderId }, include: { trip: true, customer: true } })
+      if (!fresh || fresh.status !== 'Out for Delivery' || fresh.trip?.driverId !== d.id || await tx.deliveryConfirmation.findUnique({ where: { orderId } })) throw new Error('Order is no longer eligible for confirmation')
+      const c = await tx.deliveryConfirmation.create({ data: { orderId, tripId: fresh.tripId, driverId: d.id, proofImageUrl: `/api/proofs/${file}`, receivedBy: String(receivedBy).trim(), paymentCollected: cod, amountCollected: cod ? amount : null, notes: String(notes || '').trim() || null } })
+      await tx.order.update({ where: { id: orderId }, data: { status: 'Delivered', ...(cod ? { paymentStatus: 'Paid' } : {}) } })
+      const remaining = await tx.order.count({ where: { tripId: fresh.tripId, status: { not: 'Delivered' } } })
+      if (remaining === 0) await tx.deliveryTrip.update({ where: { id: fresh.tripId }, data: { status: 'Delivered', progress: 100 } })
+      const driverUser = await tx.user.findUnique({ where: { id: req.user.id } })
+      await tx.notification.create({ data: { audience: 'supplier', type: 'delivery', title: `Order ${fresh.orderNo} delivered by ${d.fullName}`, body: `${fresh.orderNo} delivered to ${fresh.customer.name}. Proof available.` } })
+      await tx.notification.create({ data: { audience: 'customer', customerId: fresh.customerId, type: 'delivery', title: `Order ${fresh.orderNo} delivered`, body: 'Your order has been delivered.' } })
+      if (cod) await tx.activityLog.create({ data: { actorUserId: req.user.id, action: 'delivery.confirmed', entityType: 'order', entityId: orderId, changes: { from: fresh.status, to: 'Delivered', amountCollected: amount, driver: driverUser?.name } } })
+      else await tx.activityLog.create({ data: { actorUserId: req.user.id, action: 'delivery.confirmed', entityType: 'order', entityId: orderId, changes: { from: fresh.status, to: 'Delivered' } } })
+      return c
+    })
+    res.status(201).json(result)
+  } catch (e) { fs.unlinkSync(dest); return bad(res, e.message, 409) }
+}))
+app.get('/api/proofs/:file', wrap(async (req, res) => {
+  const h = req.headers.authorization || ''; let u; try { u = jwt.verify(h.replace('Bearer ', ''), SECRET) } catch { return bad(res, 'Please sign in', 401) }
+  if (!/^[a-f0-9]{64}\.(jpg|png|webp)$/.test(req.params.file)) return bad(res, 'Not found', 404)
+  const c = await db.deliveryConfirmation.findFirst({ where: { proofImageUrl: `/api/proofs/${req.params.file}` }, include: { order: true, driver: true } }); if (!c) return bad(res, 'Not found', 404)
+  const allowed = u.role === 'supplier' || (u.role === 'customer' && u.customerId === c.order.customerId) || (u.role === 'driver' && c.driver.userId === u.id)
+  if (!allowed) return bad(res, 'Access denied', 403)
+  res.setHeader('Cache-Control', 'private, no-store'); res.sendFile(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'private-proofs', req.params.file))
+}))
 
 // ---------- reads ----------
 const stripCost = (p) => { const { cost, ...rest } = p; return rest }
@@ -105,7 +225,7 @@ S.patch('/customers/:id/status', wrap(async (req, res) => {
 S.get('/suppliers', wrap(async (_, res) => res.json(await db.supplier.findMany({ orderBy: { id: 'asc' }, include: { procurements: { include: { product: true } } } }))))
 both('get', '/orders', wrap(async (req, res) => {
   const where = req.user.role === 'customer' ? { customerId: req.user.customerId } : {}
-  const list = await db.order.findMany({ where, orderBy: { createdAt: 'desc' }, include: { customer: true, items: { include: { product: true } }, trip: true } })
+  const list = await db.order.findMany({ where, orderBy: { createdAt: 'desc' }, include: { customer: true, items: { include: { product: true } }, trip: true, confirmation: { include: { driver: true } } } })
   res.json(req.user.role === 'customer' ? list.map(stripOrderCost) : list)
 }))
 S.get('/procurement', wrap(async (_, res) => res.json(await db.procurement.findMany({ orderBy: { orderedAt: 'desc' }, include: { supplier: true, product: true } }))))
@@ -113,7 +233,7 @@ S.get('/movements', wrap(async (_, res) => res.json(await db.stockMovement.findM
 S.get('/history', wrap(async (_, res) => res.json(await db.salesHistory.findMany({ orderBy: { weekStart: 'asc' } }))))
 both('get', '/trips', wrap(async (req, res) => {
   const where = req.user.role === 'customer' ? { orders: { some: { customerId: req.user.customerId } } } : {}
-  const trips = await db.deliveryTrip.findMany({ where, orderBy: { departure: 'desc' }, include: { orders: { include: { customer: true } } } })
+  const trips = await db.deliveryTrip.findMany({ where, orderBy: { departure: 'desc' }, include: { orders: { include: { customer: true, confirmation: true } } } })
   res.json(req.user.role === 'customer' ? trips.map((t) => ({ ...t, orders: t.orders.filter((o) => o.customerId === req.user.customerId) })) : trips)
 }))
 both('get', '/notifications', wrap(async (req, res) => {
@@ -182,6 +302,7 @@ const FLOW = ['Pending', 'Confirmed', 'Packed', 'Out for Delivery', 'Delivered']
 S.patch('/orders/:id/status', wrap(async (req, res) => {
   const id = Number(req.params.id), { status } = req.body || {}
   if (![...FLOW, 'Cancelled'].includes(status)) return bad(res, 'Invalid status')
+  if (status === 'Delivered') return bad(res, 'Mark an order Delivered through its delivery confirmation', 409)
   const out = await db.$transaction(async (tx) => {
     const o = await tx.order.findUnique({ where: { id }, include: { items: true } })
     if (!o) throw new Error('Order not found')
@@ -250,6 +371,7 @@ S.post('/products/:id/adjust', wrap(async (req, res) => {
 S.patch('/trips/:id/status', wrap(async (req, res) => {
   const id = Number(req.params.id), { status } = req.body || {}
   if (!['Scheduled', 'On the Road', 'Delivered', 'Delayed'].includes(status)) return bad(res, 'Invalid status')
+  if (status === 'Delivered') return bad(res, 'A trip becomes Delivered when all assigned orders have confirmations', 409)
   const t = await db.deliveryTrip.findUnique({ where: { id }, include: { orders: true } })
   if (!t) return bad(res, 'Trip not found', 404)
   const stops = t.stops.split(',').length
@@ -269,7 +391,7 @@ S.patch('/trips/:id/advance', wrap(async (req, res) => {
   const t = await db.deliveryTrip.findUnique({ where: { id: Number(req.params.id) } })
   const step = Math.round(100 / t.stops.split(',').length)
   const progress = Math.min(100, t.progress + step)
-  res.json(await db.deliveryTrip.update({ where: { id: t.id }, data: { progress, status: progress >= 100 ? 'Delivered' : t.status === 'Scheduled' ? 'On the Road' : t.status } }))
+  res.json(await db.deliveryTrip.update({ where: { id: t.id }, data: { progress, status: t.status === 'Scheduled' ? 'On the Road' : t.status } }))
 }))
 
 // ---------- static client ----------

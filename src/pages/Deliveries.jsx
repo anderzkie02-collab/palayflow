@@ -4,6 +4,7 @@ import { useApp } from '../store'
 import { api } from '../api'
 import { fdt } from '../lib'
 import { Badge, PageHead, Empty } from '../ui'
+import { Proof } from './Driver'
 
 export function Timeline({ trip }) {
   const stops = trip.stops.split(',')
@@ -55,6 +56,7 @@ export default function Deliveries() {
             </dl>
             <Timeline trip={t} />
             <p className="mt-1 text-sm"><span className="text-xs uppercase text-slate-500">Orders: </span>{t.orders.length ? t.orders.map((o) => `${o.orderNo} (${o.customer?.name})`).join(', ') : 'None assigned'}</p>
+            {t.orders.filter(o=>o.confirmation).map(o=><section key={o.id} className="mt-3 rounded-xl border border-green-200 bg-green-50 p-3 text-sm"><h4 className="font-semibold">Proof of Delivery · {o.orderNo}</h4><p>Driver {o.confirmation.driver?.fullName || t.driver} · received by {o.confirmation.receivedBy} · {fdt(o.confirmation.confirmedAt)}</p>{o.confirmation.paymentCollected&&<p>COD collected {Number(o.confirmation.amountCollected).toLocaleString('en-PH',{style:'currency',currency:'PHP'})}</p>}{o.confirmation.notes&&<p>{o.confirmation.notes}</p>}<Proof url={o.confirmation.proofImageUrl}/></section>)}
           </div>
         ))}
       </div>

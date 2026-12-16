@@ -7,6 +7,7 @@ import { peso, pesoD, fdate, fdt, pname, ORDER_FLOW, ymd, download, stockLevel }
 import { Badge, Empty, Field, Kpi, PageHead, Table } from '../ui'
 import { Wallet, ShoppingBag, Clock } from 'lucide-react'
 import { Timeline } from './Deliveries'
+import { Proof } from './Driver'
 
 // tiny persisted cart
 let cart = JSON.parse(localStorage.getItem('pf_cart') || '{}'); const subs = new Set()
@@ -129,6 +130,7 @@ export function MyOrders() {
           {o.status === 'Cancelled' ? <p className="my-3"><Badge>Cancelled</Badge></p> : (
             <ol className="my-4 space-y-3" aria-label="Order status timeline">{['Placed', ...ORDER_FLOW.slice(1)].map((s, i) => { const done = i <= idx; return <li key={s} className="flex items-center gap-3"><span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs ${done ? 'bg-palay-600 text-white' : 'bg-palay-100 text-slate-500 dark:bg-palay-800'} ${i === idx ? 'ring-4 ring-gold-300' : ''}`}>{done ? <Check size={14} /> : i + 1}</span><span className={done ? 'font-semibold' : 'text-slate-500'}>{s}</span></li> })}</ol>)}
           <div className="space-y-1 text-sm">{o.items.map((i) => <div key={i.id} className="flex justify-between"><span>{i.qty} × {pname(i.product)}</span>{peso(i.qty * i.unitPrice)}</div>)}<p className="pt-1 text-slate-600 dark:text-slate-400">Delivery date: {fdate(o.deliveryDate)} · {o.paymentMethod}</p></div>
+          {o.confirmation && <section className="mt-4 space-y-2 rounded-xl border border-green-200 bg-green-50 p-3 text-sm"><h4 className="font-semibold text-green-900">Delivered · {fdt(o.confirmation.confirmedAt)}</h4><p>Received by {o.confirmation.receivedBy}</p>{o.paymentMethod === 'Cash on Delivery' && <p>Cash on Delivery · Paid on {fdate(o.confirmation.confirmedAt)}</p>}<Proof url={o.confirmation.proofImageUrl} /></section>}
           {trip ? <div className="mt-3 rounded-xl bg-palay-50 p-3 text-sm dark:bg-palay-800"><p className="font-semibold">{trip.tripNo} · <Badge>{trip.status}</Badge></p><p>Driver {trip.driver} · {trip.plate}</p><p>ETA {fdt(trip.eta)}</p><Timeline trip={trip} /></div> : !['Delivered', 'Cancelled'].includes(o.status) && <p className="mt-3 text-sm text-slate-500">A delivery trip and ETA will appear once your order is dispatched.</p>}
         </div>}
       </div>

@@ -45,7 +45,7 @@ const customers = [
 const slug = (s) => s.toLowerCase().replace(/[^a-z]+/g, '').slice(0, 12)
 
 async function main() {
-  for (const t of ['notification', 'salesHistory', 'stockMovement', 'orderItem', 'order', 'procurement', 'deliveryTrip', 'user', 'product', 'customer', 'supplier']) await db[t].deleteMany()
+  for (const t of ['deliveryConfirmation', 'activityLog', 'notification', 'salesHistory', 'stockMovement', 'orderItem', 'order', 'procurement', 'deliveryTrip', 'driver', 'user', 'product', 'customer', 'supplier']) await db[t].deleteMany()
   const sup = []
   for (const s of suppliers) sup.push(await db.supplier.create({ data: { name: s[0], type: s[1], contact: s[2], phone: s[3], email: s[4], location: s[5] } }))
   // local products rotate among local suppliers; index 0..3 map to supplier index
@@ -83,6 +83,12 @@ async function main() {
   ]
   const tr = []
   for (const t of trips) tr.push(await db.deliveryTrip.create({ data: { tripNo: t[0], driver: t[1], vehicle: t[2], plate: t[3], route: t[4], stops: t[5], progress: t[6], departure: t[7], eta: t[8], status: t[9] } }))
+  const driver1User = await db.user.create({ data: { email: 'driver1@palayflow.test', name: 'Ramil Cabrera', role: 'driver', passwordHash: hash('Driver@123') } })
+  const driver2User = await db.user.create({ data: { email: 'driver2@palayflow.test', name: 'Eddie Manalo', role: 'driver', passwordHash: hash('Driver@123') } })
+  const driver1 = await db.driver.create({ data: { userId: driver1User.id, fullName: 'Ramil Cabrera', mobile: '0917 555 2201', vehiclePlate: 'CAX 7710' } })
+  const driver2 = await db.driver.create({ data: { userId: driver2User.id, fullName: 'Eddie Manalo', mobile: '0917 555 2202', vehiclePlate: 'ABC 1290' } })
+  await db.deliveryTrip.update({ where: { id: tr[1].id }, data: { driverId: driver1.id } })
+  await db.deliveryTrip.update({ where: { id: tr[2].id }, data: { driverId: driver2.id } })
 
   // 25 orders
   const statuses = ['Delivered', 'Delivered', 'Delivered', 'Delivered', 'Delivered', 'Delivered', 'Delivered', 'Delivered', 'Out for Delivery', 'Out for Delivery', 'Out for Delivery', 'Packed', 'Packed', 'Confirmed', 'Confirmed', 'Confirmed', 'Pending', 'Pending', 'Pending', 'Pending', 'Pending', 'Cancelled', 'Delivered', 'Delivered', 'Pending']

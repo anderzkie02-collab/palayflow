@@ -5,6 +5,7 @@ import { useApp } from '../store'
 import { api } from '../api'
 import { peso, pesoD, fdate, fdt, pname, ORDER_FLOW } from '../lib'
 import { Badge, Modal, PageHead, Table } from '../ui'
+import { Proof } from './Driver'
 
 export default function Orders() {
   const { data, refresh, toast, inRange } = useApp()
@@ -18,7 +19,7 @@ export default function Orders() {
     try { await api(`/orders/${o.id}/status`, 'PATCH', { status }); toast(`Order ${o.orderNo} marked ${status}.`); await refresh() } catch (e) { toast(e.message, 'error') }
   }
   const markPaid = async (o) => { try { await api(`/orders/${o.id}/payment`, 'PATCH', { paymentStatus: 'Paid' }); toast(`Payment recorded for ${o.orderNo}.`); await refresh() } catch (e) { toast(e.message, 'error') } }
-  const next = (o) => ORDER_FLOW[ORDER_FLOW.indexOf(o.status) + 1]
+  const next = (o) => { const n = ORDER_FLOW[ORDER_FLOW.indexOf(o.status) + 1]; return n === 'Delivered' ? null : n }
   const cols = [
     { label: 'Order No.', render: (o) => <b>{o.orderNo}</b> }, { label: 'Customer', render: (o) => o.customer.name },
     { label: 'Items', render: (o) => `${o.items.length} item${o.items.length > 1 ? 's' : ''} · ${o.items.reduce((a, i) => a + i.qty, 0)} sacks` },
@@ -48,6 +49,7 @@ export default function Orders() {
             {sel.items.map((i) => <div key={i.id} className="flex justify-between gap-2 p-3"><span>{pname(i.product)} <span className="text-slate-500">{i.product.sackKg}kg</span><br /><span className="text-xs text-slate-500">{i.qty} sacks × {pesoD(i.unitPrice)}</span></span><b>{pesoD(i.qty * i.unitPrice)}</b></div>)}
             <div className="space-y-1 p-3"><div className="flex justify-between"><span>Subtotal</span>{pesoD(sel.subtotal)}</div><div className="flex justify-between"><span>Discount</span>-{pesoD(sel.discount)}</div><div className="flex justify-between text-base font-bold"><span>Total</span>{pesoD(sel.total)}</div></div>
           </div>
+          {sel.confirmation && <section className="space-y-2 rounded-xl border border-green-200 bg-green-50 p-3"><h3 className="font-semibold">Proof of Delivery</h3><p>Driver {sel.confirmation.driver?.fullName} · received by {sel.confirmation.receivedBy}<br/>{fdt(sel.confirmation.confirmedAt)}</p>{sel.confirmation.paymentCollected&&<p>COD collected {pesoD(sel.confirmation.amountCollected)}</p>}{sel.confirmation.notes&&<p>{sel.confirmation.notes}</p>}<Proof url={sel.confirmation.proofImageUrl}/></section>}
           {sel.notes && <p className="rounded-xl bg-palay-50 p-3 dark:bg-palay-800">Note: {sel.notes}</p>}
           <div className="flex flex-wrap gap-2">
             {sel.status === 'Pending' && <button className="btn-primary" onClick={() => act(sel, 'Confirmed')}>Approve order</button>}

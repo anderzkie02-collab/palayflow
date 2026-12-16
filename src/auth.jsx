@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { Eye, EyeOff, Wheat, ShieldAlert } from 'lucide-react'
 import { useApp } from './store'
 
-export const home = (role) => (role === 'supplier' ? '/supplier/dashboard' : '/customer/dashboard')
+export const home = (role) => (role === 'supplier' ? '/supplier/dashboard' : role === 'driver' ? '/driver/deliveries' : '/customer/dashboard')
 
 function Brand() {
   return <div className="flex items-center gap-2 font-display text-2xl font-bold text-palay-800 dark:text-gold-300"><span className="rounded-xl bg-palay-700 p-1.5 text-gold-400"><Wheat size={22} /></span> PalayFlow</div>
@@ -114,7 +114,7 @@ export function Forbidden() {
         <ShieldAlert size={40} className="mx-auto text-red-600" />
         <h1 className="font-display text-3xl font-bold">403 Access Denied</h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">Your account doesn't have permission to open this page.</p>
-        <Link className="btn-primary" to={home(user.role)}>Back to my {user.role === 'supplier' ? 'Supplier' : 'Customer'} Panel</Link>
+        <Link className="btn-primary" to={home(user.role)}>Back to my {user.role === 'supplier' ? 'Supplier' : user.role === 'driver' ? 'Driver' : 'Customer'} Panel</Link>
       </div>
     </Shell>
   )

@@ -16,15 +16,17 @@ npm run dev                     # web on :8080, API on :3001
 Seed accounts (testing only; passwords are bcrypt-hashed in the database):
 - Supplier: `supplier@palayflow.test` / `Supplier@123` (the only supplier account, created by the seed script)
 - Customers: `aling.nena@palayflow.test`, `mercedes@palayflow.test`, `bacolod.grains@palayflow.test`, all `Customer@123`
+- Drivers: `driver1@palayflow.test`, `driver2@palayflow.test`, both `Driver@123` (sample accounts only; change passwords before deployment)
 
 ## Access model
 - One Login page. Role decides the panel: supplier -> `/supplier/dashboard`, customer -> `/customer/dashboard`. There is no panel switcher; switch accounts by logging out.
 - Retail stores sign up at `/register` (`POST /api/auth/register`). The endpoint only creates `customer` users and ignores any `role` in the request.
-- API namespaces: `/api/supplier/*` (supplier JWT only) and `/api/customer/*` (customer JWT only), checked on the server for every route. Customers only receive their own orders, trips and notifications, and never cost prices.
+- API namespaces: `/api/supplier/*` (supplier JWT only), `/api/customer/*` (customer JWT only), `/api/driver/*` (driver JWT only). Drivers are created by the supplier; public registration can only create customers. Drivers see only assigned in-delivery orders and delivery confirmation details.
 - Opening the other panel's URL shows a 403 page. Logged-out visitors are sent to Login. 30 minutes of inactivity logs the user out.
 - Suppliers can suspend a customer (Customers & Suppliers > customer > Suspend). Suspended accounts cannot log in.
 
-## Deploy on Railway
+## Driver proof storage
+Proof files are written outside the public static directory to `private-proofs/` and served only through authenticated, role-checked URLs. Before deploying, mount persistent file storage at this directory; the default local filesystem is not durable across ephemeral deploys. The server validates image content and enforces a 5 MB maximum.
 1. Add the **PostgreSQL** template to the project.
 2. Create a service from this repo and set variables:
    - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}`

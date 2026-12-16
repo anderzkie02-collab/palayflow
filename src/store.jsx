@@ -33,8 +33,8 @@ export function Provider({ children }) {
 
   const load = useCallback(async (r = role) => {
     const reqs = r === 'supplier'
-      ? { products: '/products', customers: '/customers', suppliers: '/suppliers', orders: '/orders', procurement: '/procurement', movements: '/movements', history: '/history', trips: '/trips', notifications: '/notifications' }
-      : { products: '/products', orders: '/orders', trips: '/trips', notifications: '/notifications' }
+      ? { products: '/products', customers: '/customers', suppliers: '/suppliers', orders: '/orders', procurement: '/procurement', movements: '/movements', history: '/history', trips: '/trips', notifications: '/notifications', drivers: '/drivers' }
+      : r === 'driver' ? { deliveries: '/deliveries', notifications: '/notifications' } : { products: '/products', orders: '/orders', trips: '/trips', notifications: '/notifications' }
     const entries = await Promise.all(Object.entries(reqs).map(async ([k, v]) => [k, await api(v)]))
     setData(Object.fromEntries(entries))
   }, [role])
@@ -61,6 +61,25 @@ export function Provider({ children }) {
     setLoading(true)
     load(user.role).catch((e) => { if (e.status !== 401) toast(e.message, 'error') }).finally(() => setLoading(false))
   }, [user])
+
+  useEffect(() => {
+    if (!user) return
+    let previous = new Set()
+    const poll = async () => {
+      try {
+        const old = data.orders || []
+        await load(user.role)
+        if (user.role !== 'driver') {
+          const fresh = await api('/orders')
+          const had = new Set(old.filter(o => o.confirmation).map(o => o.confirmation.id))
+          const newOnes = fresh.filter(o => o.confirmation && !had.has(o.confirmation.id))
+          newOnes.forEach(o => toast(user.role === 'supplier' ? `${o.orderNo} was delivered by ${o.confirmation.driver?.fullName || 'a driver'}.` : `Your order ${o.orderNo} has been delivered.`))
+        }
+      } catch {}
+    }
+    const id = setInterval(poll, 20000)
+    return () => clearInterval(id)
+  }, [user, load, data.orders, toast])
 
   // inactivity timer
   const timer = useRef()

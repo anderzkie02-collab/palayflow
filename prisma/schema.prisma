@@ -1,0 +1,156 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+
+model User {
+  id         Int       @id @default(autoincrement())
+  email      String    @unique
+  name       String
+  passwordHash String  @map("password_hash")
+  role       String    // supplier | customer
+  createdAt  DateTime  @default(now()) @map("created_at")
+  customerId Int?      @unique @map("customer_id")
+  customer   Customer? @relation(fields: [customerId], references: [id])
+  @@map("users")
+}
+model Product {
+  id Int @id @default(autoincrement())
+  sku String @unique
+  brand String
+  variety String
+  origin String
+  sackKg Int @map("sack_kg")
+  price Float
+  cost Float
+  stock Int
+  reorderLevel Int @map("reorder_level")
+  location String
+  supplierId Int? @map("supplier_id")
+  supplier Supplier? @relation(fields: [supplierId], references: [id])
+  items OrderItem[]
+  procurements Procurement[]
+  movements StockMovement[]
+  history SalesHistory[]
+  @@map("products")
+}
+model Customer {
+  id Int @id @default(autoincrement())
+  name String @map("store_name")
+  type String @map("store_type")
+  contact String @map("contact_person")
+  phone String @map("mobile")
+  email String
+  address String
+  city String
+  status String @default("active")
+  creditTerms Int @default(0) @map("credit_terms")
+  createdAt DateTime @default(now()) @map("created_at")
+  user User?
+  orders Order[]
+  @@map("customers")
+}
+model Supplier {
+  id Int @id @default(autoincrement())
+  name String
+  type String // Local Cooperative | Importer
+  contact String
+  phone String
+  email String
+  location String
+  products Product[]
+  procurements Procurement[]
+  @@map("suppliers")
+}
+model Order {
+  id Int @id @default(autoincrement())
+  orderNo String @unique @map("order_no")
+  customerId Int @map("customer_id")
+  customer Customer @relation(fields: [customerId], references: [id])
+  status String @default("Pending")
+  paymentStatus String @default("Unpaid") @map("payment_status")
+  paymentMethod String @default("Cash on Delivery") @map("payment_method")
+  subtotal Float
+  discount Float @default(0)
+  total Float
+  deliveryDate DateTime? @map("delivery_date")
+  notes String?
+  tripId Int? @map("trip_id")
+  trip DeliveryTrip? @relation(fields: [tripId], references: [id])
+  createdAt DateTime @default(now()) @map("created_at")
+  items OrderItem[]
+  @@map("orders")
+}
+model OrderItem {
+  id Int @id @default(autoincrement())
+  orderId Int @map("order_id")
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId Int @map("product_id")
+  product Product @relation(fields: [productId], references: [id])
+  qty Int
+  unitPrice Float @map("unit_price")
+  @@map("order_items")
+}
+model Procurement {
+  id Int @id @default(autoincrement())
+  poNo String @unique @map("po_no")
+  supplierId Int @map("supplier_id")
+  supplier Supplier @relation(fields: [supplierId], references: [id])
+  productId Int @map("product_id")
+  product Product @relation(fields: [productId], references: [id])
+  qty Int
+  costPerSack Float @map("cost_per_sack")
+  total Float
+  orderedAt DateTime @map("ordered_at")
+  expectedAt DateTime @map("expected_at")
+  status String @default("Ordered")
+  @@map("procurement")
+}
+model StockMovement {
+  id Int @id @default(autoincrement())
+  productId Int @map("product_id")
+  product Product @relation(fields: [productId], references: [id])
+  type String // IN | OUT | ADJUST
+  qty Int
+  reference String
+  createdAt DateTime @default(now()) @map("created_at")
+  @@map("stock_movements")
+}
+model DeliveryTrip {
+  id Int @id @default(autoincrement())
+  tripNo String @unique @map("trip_no")
+  driver String
+  vehicle String
+  plate String
+  route String
+  stops String // comma-separated stops
+  progress Int @default(0)
+  departure DateTime
+  eta DateTime
+  status String @default("Scheduled")
+  orders Order[]
+  @@map("delivery_trips")
+}
+model Notification {
+  id Int @id @default(autoincrement())
+  audience String // SUPPLIER | CUSTOMER
+  customerId Int? @map("customer_id")
+  type String
+  title String
+  body String
+  read Boolean @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+  @@map("notifications")
+}
+model SalesHistory {
+  id Int @id @default(autoincrement())
+  weekStart DateTime @map("week_start")
+  productId Int @map("product_id")
+  product Product @relation(fields: [productId], references: [id])
+  sacks Int
+  amount Float
+  @@map("sales_history")
+}

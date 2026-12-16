@@ -117,11 +117,12 @@ S.post('/drivers', wrap(async (req, res) => {
 S.patch('/drivers/:id', wrap(async (req, res) => {
   const id = Number(req.params.id), { fullName, mobile, vehiclePlate, email, status, password } = req.body || {}
   if (status && !['active', 'inactive'].includes(status)) return bad(res, 'Status must be active or inactive')
+  if (password !== undefined && String(password).length < 8) return bad(res, 'Password must be at least 8 characters')
   const d = await db.driver.findUnique({ where: { id }, include: { user: true } }); if (!d) return bad(res, 'Driver not found', 404)
   if (email !== undefined) { const e=String(email).trim().toLowerCase(); if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))return bad(res,'Enter a valid email'); if(await db.user.findFirst({where:{email:e,id:{not:d.userId}}}))return bad(res,'Email already exists',409) }
   const out = await db.$transaction(async (tx) => {
     const updated = await tx.driver.update({ where: { id }, data: { ...(fullName ? { fullName: String(fullName).trim() } : {}), ...(mobile ? { mobile: String(mobile).trim() } : {}), ...(vehiclePlate ? { vehiclePlate: String(vehiclePlate).trim() } : {}), ...(status ? { status } : {}) } })
-    if (password) { if (String(password).length < 8) throw new Error('Password must be at least 8 characters'); await tx.user.update({ where: { id: d.userId }, data: { passwordHash: bcrypt.hashSync(String(password), 10) } }) }
+    if (password !== undefined) await tx.user.update({ where: { id: d.userId }, data: { passwordHash: bcrypt.hashSync(String(password), 10) } })
     if (email !== undefined) await tx.user.update({ where: { id: d.userId }, data: { email: String(email).trim().toLowerCase() } })
     return updated
   })

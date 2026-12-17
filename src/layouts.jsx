@@ -117,6 +117,7 @@ function Layout({ variant, items, children }) {
   const [open, setOpen] = useState(false); const loc = useLocation()
   useEffect(() => setOpen(false), [loc.pathname])
   const sup = variant === 'supplier'; const base = '/' + variant
+  const showRange = loc.pathname === `${base}/dashboard`
   const side = sup ? 'bg-palay-800 text-palay-50' : 'bg-white text-palay-900 border-r border-gold-200 dark:bg-palay-900 dark:text-palay-50 dark:border-palay-700'
   const active = sup ? 'bg-gold-400 text-palay-950' : 'bg-palay-700 text-white dark:bg-gold-400 dark:text-palay-950'
   const idle = sup ? 'hover:bg-palay-700' : 'hover:bg-gold-50 dark:hover:bg-palay-800'
@@ -130,8 +131,7 @@ function Layout({ variant, items, children }) {
         ))}
       </ul>
       <div className={`border-t p-4 text-sm ${sup ? 'border-palay-700' : 'border-gold-200 dark:border-palay-700'}`}>
-        <p className="truncate font-semibold">{sup ? 'Supplier Admin' : user.customer?.name}</p><p className="truncate text-xs opacity-80">{user.email}</p>
-        <button className="btn-ghost btn-sm mt-3 w-full !text-inherit" onClick={() => logout()}><LogOut size={14} /> Log out</button></div>
+        <p className="truncate font-semibold">{sup ? 'Supplier Admin' : user.customer?.name}</p><p className="truncate text-xs opacity-80">{user.email}</p></div>
     </nav>
   )
   return (
@@ -147,7 +147,7 @@ function Layout({ variant, items, children }) {
             <button className="btn-ghost !p-2" aria-label="Toggle dark mode" onClick={() => setDark(!dark)}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>
             <button className="btn-ghost !px-2.5 !py-2" onClick={() => logout()} aria-label="Log out"><LogOut size={16} /><span className="hidden sm:inline">Log out</span></button>
           </div>
-          <div className="w-full"><RangeControl /></div>
+          {showRange && <div className="w-full"><RangeControl /></div>}
         </div>
       </header>
       <main className="px-3 py-5 sm:px-6">

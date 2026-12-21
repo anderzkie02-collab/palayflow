@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, MapPin, Truck } from 'lucide-react'
+import { Check, MapPin, Plus, Truck, X } from 'lucide-react'
 import { useApp } from '../store'
 import { api } from '../api'
 import { fdt } from '../lib'
@@ -30,12 +30,35 @@ export function Timeline({ trip }) {
 
 export default function Deliveries() {
   const { data, refresh, toast } = useApp(); const [st, setSt] = useState('')
+  const [showCreate, setShowCreate] = useState(false); const [creating, setCreating] = useState(false)
+  const [form, setForm] = useState({ route: '', stops: '', departure: '', eta: '', vehicle: '', driverId: '' })
   const trips = (data.trips || []).filter((t) => !st || t.status === st)
+  const createTrip = async (e) => {
+    e.preventDefault(); setCreating(true)
+    try {
+      const trip = await api('/trips', 'POST', { ...form, driverId: form.driverId || null })
+      await refresh(); setShowCreate(false); setForm({ route: '', stops: '', departure: '', eta: '', vehicle: '', driverId: '' }); toast(`${trip.tripNo} created. Assign orders from Wholesale Orders.`)
+    } catch (x) { toast(x.message, 'error') } finally { setCreating(false) }
+  }
   const setStatus = async (t, status) => { try { await api(`/trips/${t.id}/status`, 'PATCH', { status }); toast(`${t.tripNo} is now ${status}.`); refresh() } catch (x) { toast(x.message, 'error') } }
   const advance = async (t) => { try { await api(`/trips/${t.id}/advance`, 'PATCH'); toast(`${t.tripNo} reached the next stop.`); refresh() } catch (x) { toast(x.message, 'error') } }
+  const field = (key, label, type = 'text', required = true) => <label className="block text-sm font-medium">{label}<input className="input mt-1" type={type} required={required} value={form[key]} onChange={e => setForm({ ...form, [key]: e.target.value })} /></label>
   return (
     <>
-      <PageHead title="Delivery & Trip Tracking" sub={`${trips.length} trips`}><select aria-label="Trip status" className="input !w-auto" value={st} onChange={(e) => setSt(e.target.value)}><option value="">All statuses</option>{['Scheduled', 'On the Road', 'Delivered', 'Delayed'].map((s) => <option key={s}>{s}</option>)}</select></PageHead>
+      <PageHead title="Delivery & Trip Tracking" sub={`${trips.length} trips`}>
+        <button className="btn-primary" onClick={() => setShowCreate(v => !v)}>{showCreate ? <X size={16} /> : <Plus size={16} />}{showCreate ? 'Close' : 'New trip'}</button>
+        <select aria-label="Trip status" className="input !w-auto" value={st} onChange={(e) => setSt(e.target.value)}><option value="">All statuses</option>{['Scheduled', 'On the Road', 'Delivered', 'Delayed'].map((s) => <option key={s}>{s}</option>)}</select>
+      </PageHead>
+      {showCreate && <form className="card mb-4 grid gap-3 sm:grid-cols-2" onSubmit={createTrip}>
+        <div className="sm:col-span-2"><h2 className="font-semibold">Create a new delivery trip</h2><p className="text-sm text-slate-500">Use the same route and stops for another delivery. Completed trips stay in history.</p></div>
+        {field('route', 'Route', 'text')}
+        {field('stops', 'Stops (comma-separated)', 'text')}
+        {field('departure', 'Departure', 'datetime-local')}
+        {field('eta', 'Estimated arrival', 'datetime-local')}
+        {field('vehicle', 'Vehicle', 'text', false)}
+        <label className="block text-sm font-medium">Driver (optional)<select className="input mt-1" value={form.driverId} onChange={e => setForm({ ...form, driverId: e.target.value })}><option value="">Assign later from Drivers</option>{(data.drivers || []).filter(d => d.status === 'active').map(d => <option key={d.id} value={d.id}>{d.fullName} · {d.vehiclePlate}</option>)}</select></label>
+        <div className="flex gap-2 sm:col-span-2"><button className="btn-primary" disabled={creating}>{creating ? 'Creating…' : 'Create trip'}</button><button type="button" className="btn-ghost" disabled={creating} onClick={() => setShowCreate(false)}>Cancel</button></div>
+      </form>}
       {!trips.length && <div className="card"><Empty title="No trips" /></div>}
       <div className="space-y-4">
         {trips.map((t) => (

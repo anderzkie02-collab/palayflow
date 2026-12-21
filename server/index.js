@@ -383,6 +383,31 @@ S.post('/products/:id/adjust', wrap(async (req, res) => {
 }))
 
 // ---------- trips ----------
+S.post('/trips', wrap(async (req, res) => {
+  const { route, stops, departure, eta, vehicle } = req.body || {}
+  const routeName = String(route || '').trim()
+  const stopList = String(stops || '').split(',').map(s => s.trim()).filter(Boolean)
+  const departureAt = new Date(departure), etaAt = new Date(eta)
+  if (!routeName) return bad(res, 'Route is required')
+  if (stopList.length < 2) return bad(res, 'Enter at least two stops, separated by commas')
+  if (!departure || Number.isNaN(departureAt.getTime()) || !eta || Number.isNaN(etaAt.getTime())) return bad(res, 'Valid departure and ETA are required')
+  if (etaAt <= departureAt) return bad(res, 'ETA must be after departure')
+  const driverId = Number(req.body.driverId) || null
+  const driver = driverId ? await db.driver.findFirst({ where: { id: driverId, status: 'active' } }) : null
+  if (driverId && !driver) return bad(res, 'Select an active driver')
+  const year = new Date().getFullYear(), prefix = `TRP-${year}-`
+  const trip = await db.$transaction(async (tx) => {
+    const last = await tx.deliveryTrip.findFirst({ where: { tripNo: { startsWith: prefix } }, orderBy: { tripNo: 'desc' } })
+    const next = last ? Number(last.tripNo.slice(prefix.length)) + 1 : 1
+    return tx.deliveryTrip.create({ data: {
+      tripNo: `${prefix}${String(next).padStart(3, '0')}`, driver: driver?.fullName || 'Unassigned',
+      vehicle: String(vehicle || '').trim() || 'To be assigned', plate: driver?.vehiclePlate || 'Unassigned',
+      route: routeName, stops: stopList.join(','), departure: departureAt, eta: etaAt,
+      driverId: driver?.id || null, status: 'Scheduled', progress: 0,
+    } })
+  })
+  res.status(201).json(trip)
+}))
 S.patch('/trips/:id/status', wrap(async (req, res) => {
   const id = Number(req.params.id), { status } = req.body || {}
   if (!['Scheduled', 'On the Road', 'Delivered', 'Delayed'].includes(status)) return bad(res, 'Invalid status')

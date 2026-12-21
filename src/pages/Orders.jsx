@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Plus, Search } from 'lucide-react'
 import { useApp } from '../store'
@@ -11,14 +11,26 @@ export default function Orders() {
   const { data, refresh, toast, inRange } = useApp()
   const [sp, setSp] = useSearchParams(); const nav = useNavigate()
   const [q, setQ] = useState(sp.get('q') || ''); const [st, setSt] = useState(''); const [pay, setPay] = useState(''); const [all, setAll] = useState(false)
+  const [tripId, setTripId] = useState(''); const [savingTrip, setSavingTrip] = useState(false)
   const openId = Number(sp.get('open')) || null
   const orders = data.orders || []
   const rows = orders.filter((o) => (all || inRange(o.createdAt)) && (!st || o.status === st) && (!pay || o.paymentStatus === pay) && (!q || (o.orderNo + o.customer.name).toLowerCase().includes(q.toLowerCase())))
   const sel = orders.find((o) => o.id === openId)
+  useEffect(() => { setTripId(sel?.tripId ? String(sel.tripId) : '') }, [sel?.id, sel?.tripId])
   const act = async (o, status) => {
     try { await api(`/orders/${o.id}/status`, 'PATCH', { status }); toast(`Order ${o.orderNo} marked ${status}.`); await refresh() } catch (e) { toast(e.message, 'error') }
   }
   const markPaid = async (o) => { try { await api(`/orders/${o.id}/payment`, 'PATCH', { paymentStatus: 'Paid' }); toast(`Payment recorded for ${o.orderNo}.`); await refresh() } catch (e) { toast(e.message, 'error') } }
+  const assignTrip = async () => {
+    if (!sel) return
+    setSavingTrip(true)
+    try {
+      await api(`/orders/${sel.id}/trip`, 'PATCH', { tripId: tripId || null })
+      const trip = (data.trips || []).find(t => String(t.id) === tripId)
+      toast(trip ? `${sel.orderNo} assigned to ${trip.tripNo}.` : `${sel.orderNo} removed from its delivery trip.`)
+      await refresh()
+    } catch (e) { toast(e.message, 'error') } finally { setSavingTrip(false) }
+  }
   const next = (o) => { const n = ORDER_FLOW[ORDER_FLOW.indexOf(o.status) + 1]; return n === 'Delivered' ? null : n }
   const cols = [
     { label: 'Order No.', render: (o) => <b>{o.orderNo}</b> }, { label: 'Customer', render: (o) => o.customer.name },
@@ -45,6 +57,19 @@ export default function Orders() {
           <div className="flex flex-wrap gap-2"><Badge>{sel.status}</Badge><Badge>{sel.paymentStatus}</Badge></div>
           <div><p className="font-semibold">{sel.customer.name}</p><p className="text-slate-600 dark:text-slate-400">{sel.customer.address} · {sel.customer.phone}</p></div>
           <dl className="grid grid-cols-2 gap-2"><dt className="text-slate-500">Placed</dt><dd>{fdt(sel.createdAt)}</dd><dt className="text-slate-500">Delivery date</dt><dd>{fdate(sel.deliveryDate)}</dd><dt className="text-slate-500">Payment</dt><dd>{sel.paymentMethod}</dd><dt className="text-slate-500">Trip</dt><dd>{sel.trip?.tripNo || 'Not assigned'}</dd></dl>
+          {!['Pending', 'Delivered', 'Cancelled'].includes(sel.status) && <section className="space-y-2 rounded-xl border border-palay-100 p-3 dark:border-palay-800">
+            <h3 className="font-semibold">Delivery assignment</h3>
+            <label className="block text-sm font-medium">Delivery trip
+              <select aria-label="Delivery trip" className="input mt-1" value={tripId} onChange={e => setTripId(e.target.value)}>
+                <option value="">Not assigned</option>
+                {(data.trips || []).filter(t => t.status !== 'Delivered' || String(t.id) === tripId).map(t => <option key={t.id} value={t.id} disabled={t.status === 'Delivered'}>{t.tripNo} · {t.route}{t.status === 'Delivered' ? ' · completed' : ''}</option>)}
+              </select>
+            </label>
+            <p className="text-xs text-slate-500">The driver can see the order after it is marked Out for Delivery.</p>
+            <button type="button" className="btn-primary w-full" disabled={savingTrip || tripId === String(sel.tripId || '')} onClick={assignTrip}>
+              {savingTrip ? 'Saving…' : tripId ? (sel.tripId ? 'Save trip assignment' : 'Assign to trip') : 'Remove trip assignment'}
+            </button>
+          </section>}
           <div className="divide-y divide-palay-100 rounded-xl border border-palay-100 dark:divide-palay-800 dark:border-palay-800">
             {sel.items.map((i) => <div key={i.id} className="flex justify-between gap-2 p-3"><span>{pname(i.product)} <span className="text-slate-500">{i.product.sackKg}kg</span><br /><span className="text-xs text-slate-500">{i.qty} sacks × {pesoD(i.unitPrice)}</span></span><b>{pesoD(i.qty * i.unitPrice)}</b></div>)}
             <div className="space-y-1 p-3"><div className="flex justify-between"><span>Subtotal</span>{pesoD(sel.subtotal)}</div><div className="flex justify-between"><span>Discount</span>-{pesoD(sel.discount)}</div><div className="flex justify-between text-base font-bold"><span>Total</span>{pesoD(sel.total)}</div></div>

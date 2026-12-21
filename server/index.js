@@ -318,6 +318,21 @@ S.patch('/orders/:id/status', wrap(async (req, res) => {
   if (out.error) return bad(res, out.error, 409)
   res.json(out)
 }))
+S.patch('/orders/:id/trip', wrap(async (req, res) => {
+  const id = Number(req.params.id)
+  const rawTripId = req.body?.tripId
+  const tripId = rawTripId === null || rawTripId === '' ? null : Number(rawTripId)
+  if (tripId !== null && (!Number.isInteger(tripId) || tripId <= 0)) return bad(res, 'Choose a valid delivery trip')
+  const order = await db.order.findUnique({ where: { id }, include: { confirmation: true } })
+  if (!order) return bad(res, 'Order not found', 404)
+  if (!['Confirmed', 'Packed'].includes(order.status) || order.confirmation) return bad(res, 'Only approved, not-yet-dispatched orders can be assigned', 409)
+  if (tripId !== null) {
+    const trip = await db.deliveryTrip.findUnique({ where: { id: tripId } })
+    if (!trip) return bad(res, 'Delivery trip not found', 404)
+    if (trip.status === 'Delivered') return bad(res, 'Cannot assign an order to a delivered trip', 409)
+  }
+  res.json(await db.order.update({ where: { id }, data: { tripId }, include: { trip: true } }))
+}))
 S.patch('/orders/:id/payment', wrap(async (req, res) => {
   const o = await db.order.update({ where: { id: Number(req.params.id) }, data: { paymentStatus: req.body.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid' } })
   res.json(o)
